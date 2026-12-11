@@ -1,5 +1,5 @@
 /*
- * SERVIDOR WATERVENDOR IOT V5.1 - FRANQUIA MASTER, PAINEL MOBILE & ANTI-SLEEP
+ * SERVIDOR WATERVENDOR IOT V5.2 - FRANQUIA MASTER, PAINEL MOBILE & TOTALIZADORES
  * Integração: Google Sheets (Cache), Mercado Pago Dinâmico, MQTT (Comandos + Status) e Auto-Ping.
  */
 
@@ -120,7 +120,7 @@ mqttClient.on('message', (topic, message) => {
                 ...dados,
                 recebido_em: new Date().toISOString()
             };
-            console.log(`📊 [STATUS ${idMaquina}]: ${dados.evento} (${dados.detalhe || '-'})`);
+            console.log(`📊 [STATUS ${idMaquina}]: ${dados.evento} (${dados.detalhe || '-'}) | Filtro: ${dados.total_filtro_l ?? '-'}L | Geral: ${dados.total_geral_l ?? '-'}L`);
         } catch (e) {
             console.error(`⚠️ Status inválido recebido de ${idMaquina}`);
         }
@@ -246,7 +246,6 @@ app.post('/criar_pagamento', async (req, res) => {
 // --- 6. WEBHOOK INTELIGENTE (COM FILTRO E ANTI-DUPLICIDADE)
 // ==================================================================
 app.post('/webhook', async (req, res) => {
-    // 1) Ignora notificações que não sejam de pagamento (ex: merchant_order)
     const tipo = req.body?.type || req.query?.topic;
     if (tipo && tipo !== 'payment') {
         return res.status(200).send("OK");
@@ -261,7 +260,6 @@ app.post('/webhook', async (req, res) => {
 
     const idPagamento = String(idBruto);
 
-    // 2) Evita consultar a API do Mercado Pago se já foi processado
     if (pagamentosProcessados.has(idPagamento)) {
         console.log(`⚠️ Pagamento ${idPagamento} já processado. Ignorando duplicata.`);
         return res.status(200).send("OK");
@@ -277,13 +275,12 @@ app.post('/webhook', async (req, res) => {
             const info = await payment.get({ id: idPagamento });
 
             if (info && info.status === 'approved') {
-                // 3) Trava síncrona imediata antes do publish (evita race condition)
                 if (pagamentosProcessados.has(idPagamento)) {
                     console.log(`⚠️ Pagamento ${idPagamento} bloqueado na trava simultânea.`);
                     return res.status(200).send("OK");
                 }
                 pagamentosProcessados.add(idPagamento);
-                setTimeout(() => pagamentosProcessados.delete(idPagamento), 60 * 60 * 1000); // Expira em 1h
+                setTimeout(() => pagamentosProcessados.delete(idPagamento), 60 * 60 * 1000);
 
                 const [maquina, volumeStr] = info.external_reference.split('|');
                 const volume = parseInt(volumeStr, 10);
@@ -303,10 +300,8 @@ app.post('/webhook', async (req, res) => {
 });
 
 // ==================================================================
-// --- 7. PAINEL MOBILE DO FRANQUEADO E APIs V5.1
+// --- 7. PAINEL MOBILE DO FRANQUEADO E APIs V5.2
 // ==================================================================
-
-// Login e listagem apenas das máquinas pertencentes ao dono
 app.post('/api/login', (req, res) => {
     const { login, senha } = req.body;
     const auth = autenticarEDono(login, senha);
@@ -323,7 +318,6 @@ app.post('/api/login', (req, res) => {
     });
 });
 
-// Liberação manual (mantida compatibilidade + trava por dono)
 app.post('/api/liberacao_manual', (req, res) => {
     const { login, senha, id_maquina, volume } = req.body;
     const auth = autenticarEDono(login, senha, id_maquina);
@@ -341,7 +335,6 @@ app.post('/api/liberacao_manual', (req, res) => {
     res.json({ success: true, message: `Comando de ${volInt}L enviado para ${id_maquina}!` });
 });
 
-// Comandos administrativos do firmware V5.1 (STOP, STATUS, REBOOT, CALIBRAR, UPDATE)
 app.post('/api/comando_maquina', (req, res) => {
     const { login, senha, id_maquina, cmd, fator, url } = req.body;
     const auth = autenticarEDono(login, senha, id_maquina);
@@ -350,7 +343,7 @@ app.post('/api/comando_maquina', (req, res) => {
     const comando = String(cmd || '').toUpperCase();
     let payloadObj = null;
 
-    if (comando === 'STOP' || comando === 'STATUS' || comando === 'REBOOT') {
+    if (comando === 'STOP' || comando === 'STATUS' || comando === 'REBOOT' || comando === 'RESET_FILTRO') {
         payloadObj = { cmd: comando };
     } else if (comando === 'CALIBRAR') {
         const valorFator = parseFloat(String(fator || '').replace(',', '.'));
@@ -375,7 +368,6 @@ app.post('/api/comando_maquina', (req, res) => {
     res.json({ success: true, message: `Comando ${comando} enviado para ${id_maquina}.` });
 });
 
-// Consulta do último status recebido da máquina
 app.post('/api/status_maquina', (req, res) => {
     const { login, senha, id_maquina } = req.body;
     const auth = autenticarEDono(login, senha, id_maquina);
@@ -387,7 +379,6 @@ app.post('/api/status_maquina', (req, res) => {
     });
 });
 
-// Tela HTML Mobile do Painel do Franqueado
 app.get('/painel', (req, res) => {
     res.send(`
         <!DOCTYPE html>
@@ -417,7 +408,11 @@ app.get('/painel', (req, res) => {
                 .msg { padding: 10px; border-radius: 8px; font-size: 13px; margin-top: 10px; text-align: center; display: none; }
                 .msg.ok { background: #d8f3dc; color: #1b4332; display: block; }
                 .msg.err { background: #ffd6d6; color: #7f1d1d; display: block; }
-                .status-box { background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 8px; padding: 12px; font-size: 13px; line-height: 1.6; margin-top: 10px; }
+                .status-box { background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 8px; padding: 12px; font-size: 13px; line-height: 1.65; margin-top: 10px; }
+                .totais { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+                .total-card { background: #e6f4fa; border: 1px solid #b6e0f2; border-radius: 8px; padding: 10px; text-align: center; }
+                .total-card span { display: block; font-size: 11px; color: #005f8a; text-transform: uppercase; font-weight: bold; }
+                .total-card strong { font-size: 18px; color: #003e5c; }
                 details { margin-top: 14px; border-top: 1px solid #eee; padding-top: 10px; }
                 summary { font-size: 13px; font-weight: bold; color: #555; cursor: pointer; margin-bottom: 8px; }
             </style>
@@ -425,7 +420,7 @@ app.get('/painel', (req, res) => {
         <body>
             <div id="tela-login" class="card">
                 <h2>WaterVendor</h2>
-                <p class="sub">Painel do Franqueado (V5.1)</p>
+                <p class="sub">Painel do Franqueado (V5.2)</p>
                 <input type="text" id="login" placeholder="Usuário" autocomplete="username">
                 <input type="password" id="senha" placeholder="Senha" autocomplete="current-password">
                 <button class="btn-primary" onclick="fazerLogin()">Entrar</button>
@@ -438,6 +433,17 @@ app.get('/painel', (req, res) => {
 
                 <label for="sel-maquina" style="font-size:13px;font-weight:bold;">Máquina:</label>
                 <select id="sel-maquina" onchange="buscarStatusLocal()"></select>
+
+                <div class="totais">
+                    <div class="total-card">
+                        <span>Filtro Atual</span>
+                        <strong id="val-filtro">-- L</strong>
+                    </div>
+                    <div class="total-card">
+                        <span>Total Geral</span>
+                        <strong id="val-geral">-- L</strong>
+                    </div>
+                </div>
 
                 <div id="msg-painel" class="msg"></div>
 
@@ -458,6 +464,12 @@ app.get('/painel', (req, res) => {
                     <button class="btn-warn" onclick="confirmarReboot()">🔄 Reiniciar ESP32</button>
                 </div>
                 <div id="box-status" class="status-box">Nenhum status recebido ainda. Clique em "Atualizar Status".</div>
+
+                <details>
+                    <summary>🚰 Manutenção do Filtro</summary>
+                    <p style="font-size:12px;color:#666;margin:0 0 10px;">Zere este contador somente após a troca do refil. O total geral da máquina permanece intacto.</p>
+                    <button class="btn-warn" onclick="confirmarResetFiltro()">🧹 Zerar Contador do Filtro</button>
+                </details>
 
                 <details>
                     <summary>⚙️ Calibração de Fluxo (Pulsos/L)</summary>
@@ -551,6 +563,13 @@ app.get('/painel', (req, res) => {
                     }
                 }
 
+                function confirmarResetFiltro() {
+                    if (confirm('ZERAR o contador do filtro da ' + maqAtual().toUpperCase() + '? Confirme apenas se o refil foi trocado.')) {
+                        enviarCmd('RESET_FILTRO');
+                        setTimeout(buscarStatusLocal, 1800);
+                    }
+                }
+
                 async function pedirStatus() {
                     await enviarCmd('STATUS');
                     document.getElementById('box-status').textContent = 'Aguardando resposta do ESP32...';
@@ -561,12 +580,20 @@ app.get('/painel', (req, res) => {
                     try {
                         const data = await postJSON('/api/status_maquina', { ...cred, id_maquina: maqAtual() });
                         const box = document.getElementById('box-status');
+                        const elFiltro = document.getElementById('val-filtro');
+                        const elGeral = document.getElementById('val-geral');
+
                         if (!data.status) {
+                            elFiltro.textContent = '-- L';
+                            elGeral.textContent = '-- L';
                             box.textContent = 'Nenhum status recebido ainda desde o último restart do servidor.';
                             return;
                         }
                         const s = data.status;
                         const hora = new Date(s.recebido_em).toLocaleString('pt-BR');
+                        elFiltro.textContent = (s.total_filtro_l !== undefined) ? Number(s.total_filtro_l).toFixed(2) + ' L' : '-- L';
+                        elGeral.textContent  = (s.total_geral_l  !== undefined) ? Number(s.total_geral_l).toFixed(2)  + ' L' : '-- L';
+
                         box.innerHTML =
                             '<strong>Evento:</strong> ' + (s.evento || '-') + ' (' + (s.detalhe || '-') + ')<br>' +
                             '<strong>Calibração:</strong> ' + (s.fator_calibracao ?? '-') + ' pulsos/L<br>' +
@@ -611,7 +638,7 @@ app.get('/painel', (req, res) => {
 // ==================================================================
 // --- 8. SISTEMA ANTI-SLEEP INTERNO (AUTO-PING)
 // ==================================================================
-app.get('/', (req, res) => res.send('Servidor WaterVendor Master V5.1 Online 🚀'));
+app.get('/', (req, res) => res.send('Servidor WaterVendor Master V5.2 Online 🚀'));
 
 setInterval(() => {
     if (SERVER_URL) {
@@ -622,4 +649,4 @@ setInterval(() => {
 }, 14 * 60 * 1000);
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`🚀 Servidor Master V5.1 a rodar na porta ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Servidor Master V5.2 a rodar na porta ${PORT}`));
