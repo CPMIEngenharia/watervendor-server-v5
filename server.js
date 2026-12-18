@@ -16,7 +16,7 @@ const { MercadoPagoConfig, Preference, Payment } = require('mercadopago');
 const app = express();
 app.use(bodyParser.json());
 app.use(cors());
-
+app.use('/firmware', express.static('firmware'));
 // ==================================================================
 // --- 1. CONFIGURAÇÕES E VALIDAÇÕES DE AMBIENTE
 // ==================================================================
